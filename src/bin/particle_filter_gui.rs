@@ -1,12 +1,12 @@
 use chrono::Local;
 use crossbeam_utils::atomic::AtomicCell;
-use eframe::egui::{self, Color32, Context, CornerRadius, Painter, Pos2, Rect, Ui, Vec2, Visuals};
+use eframe::egui::{self, Color32, CornerRadius, Painter, Pos2, Rect, Ui, Vec2};
 use enum_iterator::{Sequence, all};
+use particle_filter::PoseNoise;
 use particle_filter::{
     BitGridMap, Cell, Noises, Particle, ParticleFilter, ParticleFilterSettings, SelectionStrategy,
     WeightStrategy, irobot_create3, path_plan::PathsBackTo,
 };
-use particle_filter::PoseNoise;
 use particle_filter::{
     angle::{Degrees, Radians},
     bit_grid::BitGrid,
@@ -63,8 +63,8 @@ pub fn main() {
         "Particle Filters",
         native_options,
         Box::new(|cc| {
-            let mut app = MainApp::new(transcript_filename, transcript, particle_filter);
-            app.setup(&cc.egui_ctx);
+            let app = MainApp::new(transcript_filename, transcript, particle_filter);
+            cc.egui_ctx.set_pixels_per_point(2.0);
             Ok(Box::new(app))
         }),
     )
@@ -172,23 +172,27 @@ const FRAME_INTERVAL: f32 = 1.0 / FPS;
 
 impl eframe::App for MainApp {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
-        ui.set_visuals(egui::Visuals::light());
+        ui.ctx().set_theme(egui::Theme::Light);
+        ui.reset_style();
 
-        ui.heading(format!(
-            "Particle Filter: {}; Duration {:.2}s",
-            self.filename,
-            self.transcript.total_time_seconds()
-        ));
-        ui.horizontal(|ui| {
-            self.render_settings(ui);
-            self.render_choices(ui);
-            let status = self.status.lock().unwrap();
-            if let Some(status) = &*status {
-                if let Some(results) = &status.results {
-                    Self::render_results(ui, results);
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.heading(format!(
+                "Particle Filter: {}; Duration {:.2}s",
+                self.filename,
+                self.transcript.total_time_seconds()
+            ));
+            ui.horizontal(|ui| {
+                self.render_settings(ui);
+                self.render_choices(ui);
+                let status = self.status.lock().unwrap();
+                if let Some(status) = &*status {
+                    if let Some(results) = &status.results {
+                        Self::render_results(ui, results);
+                    }
                 }
-            }
+            });
         });
+
         ui.request_repaint_after_secs(FRAME_INTERVAL);
     }
 }
@@ -215,7 +219,7 @@ impl MainApp {
             filename: filename.to_string(),
             transcript,
             selection_strategy: SelectionStrategy::RankProportion,
-            weight_strategy: WeightStrategy::MinPose,
+            weight_strategy: WeightStrategy::OdometryGap,
             m_per_square: "0.1".to_string(),
             num_particles: "1000".to_string(),
             clear_noise_xy: "7e-4".to_string(),
@@ -245,11 +249,6 @@ impl MainApp {
             weight_strategy: self.weight_strategy,
             save_inputs: false,
         })
-    }
-
-    fn setup(&mut self, ctx: &Context) {
-        ctx.set_pixels_per_point(2.0);
-        ctx.set_visuals(Visuals::light());
     }
 
     fn limited_text_edit(ui: &mut Ui, target: &mut String) {
