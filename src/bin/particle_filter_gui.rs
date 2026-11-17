@@ -2,11 +2,12 @@ use chrono::Local;
 use crossbeam_utils::atomic::AtomicCell;
 use eframe::egui::{self, Color32, CornerRadius, Painter, Pos2, Rect, Ui, Vec2};
 use enum_iterator::{Sequence, all};
-use particle_filter::PoseNoise;
+use particle_filter::clear_path_graph::ClearPathGraph;
 use particle_filter::{
     BitGridMap, Cell, Noises, Particle, ParticleFilter, ParticleFilterSettings, SelectionStrategy,
     WeightStrategy, irobot_create3, path_plan::PathsBackTo,
 };
+use particle_filter::{PoseNoise, StraightPathDestination};
 use particle_filter::{
     angle::{Degrees, Radians},
     bit_grid::BitGrid,
@@ -19,6 +20,7 @@ use particle_filter_create3::{
     drivers::{MultiRunData, OneRunData, SuccessData},
     odometry_transcripts::Transcript,
 };
+use std::collections::VecDeque;
 use std::{
     env,
     fmt::Debug,
@@ -94,19 +96,17 @@ struct MainApp {
 #[derive(Clone)]
 struct CurrentData {
     message: String,
-    map: BitGridMap,
     results: Option<OneRunData>,
-    current_particle: usize,
-    pose: RobotPose<Radians>,
+    particle_index: usize,
+    particle: Particle,
 }
 
 impl CurrentData {
     fn new(particle: &Particle, message: &str, results: Option<OneRunData>) -> Self {
         Self {
             message: message.to_string(),
-            map: particle.map().clone(),
-            pose: particle.estimated_pose(),
-            current_particle: 0,
+            particle_index: 0,
+            particle: particle.clone(),
             results,
         }
     }
@@ -122,10 +122,17 @@ enum PathsOut {
     FarthestFreeShadow,
     ExplorationTarget,
     AllPaths,
+    StraightLine,
+    Corners,
+    CornerGraph,
+    ShortestFrontierPath,
+    LongestFrontierPath,
 }
 
 impl PathsOut {
-    fn path_out_grid(&self, map: &BitGridMap, start: RobotPose<Radians>) -> BitGrid {
+    fn path_out_grid(&self, particle: &Particle) -> BitGrid {
+        let map = particle.map();
+        let start = particle.estimated_pose();
         match self {
             Self::None => BitGrid::default(),
             Self::ShortestPath => PathsBackTo::shortest_path_points(map, start),
@@ -153,6 +160,42 @@ impl PathsOut {
                 }
             }
             Self::AllPaths => PathsBackTo::all_path_points(map, start),
+            Self::StraightLine => {
+                if let Some(target) = particle.straight_path_destination() {
+                    if let StraightPathDestination::Unvisited(pt, _) = target {
+                        [pt].iter().collect()
+                    } else {
+                        BitGrid::default()
+                    }
+                } else {
+                    BitGrid::default()
+                }
+            }
+            Self::Corners => map.all_corners(),
+            Self::CornerGraph => {
+                let graph = ClearPathGraph::corner_graph(&map);
+                let mut path_grid = BitGrid::default();
+                for src in graph.vertices() {
+                    path_grid.insert(*src);
+                    for (dest, _) in graph.edges_from(src) {
+                        path_grid.insert(*dest);
+                        for p in src.line_to(dest) {
+                            path_grid.insert(p);
+                        }
+                    }
+                }
+                path_grid
+            }
+            Self::ShortestFrontierPath => ClearPathGraph::shortest_frontier_path(
+                &map,
+                map.to_point(start.pos),
+            )
+            .map_or(BitGrid::default(), render_path),
+            Self::LongestFrontierPath => ClearPathGraph::longest_frontier_path(
+                &map,
+                map.to_point(start.pos),
+            )
+            .map_or(BitGrid::default(), render_path),
         }
     }
 
@@ -165,6 +208,16 @@ impl PathsOut {
             }
         }
     }
+}
+
+fn render_path(path: VecDeque<GridPoint>) -> BitGrid {
+    let mut path_grid = BitGrid::default();
+    for i in 1..path.len() {
+        for p in path[i - 1].line_to(&path[i]) {
+            path_grid.insert(p);
+        }
+    }
+    path_grid
 }
 
 const FPS: f32 = 20.0;
@@ -453,8 +506,8 @@ impl MainApp {
             if let Some(data) = status.results.clone() {
                 self.render_completed(ui, &data.clone(), status);
             } else {
-                self.render_progress(ui, &status.message, &status.map);
-                Self::render_map(ui, &status.map, status.pose, self.show_waypoints);
+                self.render_progress(ui, &status.message, &status.particle.map());
+                Self::render_map(ui, &status.particle, self.show_waypoints);
             }
         }
     }
@@ -473,15 +526,10 @@ impl MainApp {
         self.render_progress(
             ui,
             format!("{msg} {}", status.message).as_str(),
-            data.particle_filter[status.current_particle].map(),
+            data.particle_filter[status.particle_index].map(),
         );
-        let particle = &data.particle_filter[status.current_particle];
-        Self::render_map(
-            ui,
-            particle.map(),
-            particle.estimated_pose(),
-            self.show_waypoints,
-        );
+        let particle = &data.particle_filter[status.particle_index];
+        Self::render_map(ui, particle, self.show_waypoints);
     }
 
     fn render_map_selector(
@@ -492,22 +540,22 @@ impl MainApp {
     ) {
         ui.horizontal(|ui| {
             if ui.button("<").clicked() {
-                if status.current_particle == 0 {
-                    status.current_particle = num_particles - 1;
+                if status.particle_index == 0 {
+                    status.particle_index = num_particles - 1;
                 } else {
-                    status.current_particle -= 1;
+                    status.particle_index -= 1;
                 }
             }
-            ui.label(format!("{}", status.current_particle + 1));
+            ui.label(format!("{}", status.particle_index + 1));
             if ui.button(">").clicked() {
-                let right = status.current_particle + 1;
-                status.current_particle = if right == num_particles { 0 } else { right };
+                let right = status.particle_index + 1;
+                status.particle_index = if right == num_particles { 0 } else { right };
             }
             if ui.button("Closest").clicked() {
-                status.current_particle = closest_rank - 1;
+                status.particle_index = closest_rank - 1;
             }
             if ui.button("Best").clicked() {
-                status.current_particle = 0;
+                status.particle_index = 0;
             }
         });
     }
@@ -530,6 +578,7 @@ impl MainApp {
             all_frontier.len(),
             map.num_spaces()
         ));
+        ui.label(format!("origin: {}", map.origin_meters()));
     }
 
     fn make_runner(&self) -> anyhow::Result<ParticleFilterRunner> {
@@ -598,12 +647,9 @@ impl MainApp {
         });
     }
 
-    fn render_map(
-        ui: &mut Ui,
-        map: &BitGridMap,
-        pose: RobotPose<Radians>,
-        show_paths_out: PathsOut,
-    ) {
+    fn render_map(ui: &mut Ui, particle: &Particle, show_paths_out: PathsOut) {
+        let map = particle.map();
+        let pose = particle.estimated_pose();
         let bounds = map.bordered_bounding_box();
         let (response, painter) = ui.allocate_painter(
             Vec2::new(
@@ -615,7 +661,7 @@ impl MainApp {
         let shadow = map.robot_shadow(pose);
         let response_rect = response.rect;
         let frontier = map.open_frontier_spaces();
-        let waypoints = show_paths_out.path_out_grid(map, pose);
+        let waypoints = show_paths_out.path_out_grid(particle);
         let leaves = show_paths_out.leaf_grid(map, pose);
         for p in bounds.row_major_coord_iter() {
             let cell = map.cell_for(&p);
@@ -649,7 +695,10 @@ fn cell_color(
     cell: Cell,
     p: GridPoint,
 ) -> Color32 {
-    if waypoints.contains(&p) && (cell == Cell::Space || cell == Cell::Unvisited) {
+    if waypoints.contains(&p)
+        && (cell == Cell::Space || cell == Cell::Unvisited)
+        && !shadow.contains(&p)
+    {
         if leaves.contains(&p) {
             Color32::DARK_GREEN
         } else {
