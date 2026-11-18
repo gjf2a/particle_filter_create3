@@ -2,17 +2,13 @@ use chrono::Local;
 use crossbeam_utils::atomic::AtomicCell;
 use eframe::egui::{self, Color32, CornerRadius, Painter, Pos2, Rect, Ui, Vec2};
 use enum_iterator::{Sequence, all};
+use particle_filter::PoseNoise;
 use particle_filter::clear_path_graph::ClearPathGraph;
 use particle_filter::{
     BitGridMap, Cell, Noises, Particle, ParticleFilter, ParticleFilterSettings, SelectionStrategy,
-    WeightStrategy, irobot_create3, 
+    WeightStrategy, irobot_create3,
 };
-use particle_filter::PoseNoise;
-use particle_filter::{
-    angle::Degrees,
-    bit_grid::BitGrid,
-    point::GridPoint,
-};
+use particle_filter::{angle::Degrees, bit_grid::BitGrid, point::GridPoint};
 use particle_filter_create3::transcript_from;
 use particle_filter_create3::{
     cell2color,
@@ -141,16 +137,14 @@ impl PathsOut {
                 }
                 path_grid
             }
-            Self::ShortestFrontierPath => ClearPathGraph::shortest_frontier_path(
-                &map,
-                map.to_point(start.pos),
-            )
-            .map_or(BitGrid::default(), render_path),
-            Self::LongestFrontierPath => ClearPathGraph::longest_frontier_path(
-                &map,
-                map.to_point(start.pos),
-            )
-            .map_or(BitGrid::default(), render_path),
+            Self::ShortestFrontierPath => {
+                ClearPathGraph::shortest_frontier_path(&map, map.to_point(start.pos))
+                    .map_or(BitGrid::default(), render_path)
+            }
+            Self::LongestFrontierPath => {
+                ClearPathGraph::longest_frontier_path(&map, map.to_point(start.pos))
+                    .map_or(BitGrid::default(), render_path)
+            }
         }
     }
 }
