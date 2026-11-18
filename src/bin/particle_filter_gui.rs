@@ -5,14 +5,13 @@ use enum_iterator::{Sequence, all};
 use particle_filter::clear_path_graph::ClearPathGraph;
 use particle_filter::{
     BitGridMap, Cell, Noises, Particle, ParticleFilter, ParticleFilterSettings, SelectionStrategy,
-    WeightStrategy, irobot_create3, path_plan::PathsBackTo,
+    WeightStrategy, irobot_create3, 
 };
-use particle_filter::{PoseNoise, StraightPathDestination};
+use particle_filter::PoseNoise;
 use particle_filter::{
-    angle::{Degrees, Radians},
+    angle::Degrees,
     bit_grid::BitGrid,
     point::GridPoint,
-    pose::RobotPose,
 };
 use particle_filter_create3::transcript_from;
 use particle_filter_create3::{
@@ -115,14 +114,6 @@ impl CurrentData {
 #[derive(PartialEq, Eq, Copy, Clone, Sequence, Debug)]
 enum PathsOut {
     None,
-    ShortestPath,
-    LongestPath,
-    ShortestPathMinObstacle,
-    FreeSpaceCentroid,
-    FarthestFreeShadow,
-    ExplorationTarget,
-    AllPaths,
-    StraightLine,
     Corners,
     CornerGraph,
     ShortestFrontierPath,
@@ -135,42 +126,6 @@ impl PathsOut {
         let start = particle.estimated_pose();
         match self {
             Self::None => BitGrid::default(),
-            Self::ShortestPath => PathsBackTo::shortest_path_points(map, start),
-            Self::LongestPath => PathsBackTo::all(map, start)
-                .longest_path()
-                .map_or(BitGrid::default(), |p| p.iter().collect()),
-            Self::ShortestPathMinObstacle => PathsBackTo::all(map, start)
-                .shortest_min_obstacle_path(map)
-                .map_or(BitGrid::default(), |p| p.iter().collect()),
-            Self::FreeSpaceCentroid => {
-                let grid_point = map.to_point(start.pos);
-                let centroid = map.freest_target_within_neighborhood(grid_point);
-                [centroid].iter().collect()
-            }
-            Self::FarthestFreeShadow => {
-                let grid_point = map.to_point(start.pos);
-                let best = map.freest_point_within_shadow(grid_point);
-                [best].iter().collect()
-            }
-            Self::ExplorationTarget => {
-                if let Some(target) = map.exploration_target(start) {
-                    [target].iter().collect()
-                } else {
-                    BitGrid::default()
-                }
-            }
-            Self::AllPaths => PathsBackTo::all_path_points(map, start),
-            Self::StraightLine => {
-                if let Some(target) = particle.straight_path_destination() {
-                    if let StraightPathDestination::Unvisited(pt, _) = target {
-                        [pt].iter().collect()
-                    } else {
-                        BitGrid::default()
-                    }
-                } else {
-                    BitGrid::default()
-                }
-            }
             Self::Corners => map.all_corners(),
             Self::CornerGraph => {
                 let graph = ClearPathGraph::corner_graph(&map);
@@ -196,16 +151,6 @@ impl PathsOut {
                 map.to_point(start.pos),
             )
             .map_or(BitGrid::default(), render_path),
-        }
-    }
-
-    fn leaf_grid(&self, map: &BitGridMap, start: RobotPose<Radians>) -> BitGrid {
-        match self {
-            Self::None => BitGrid::default(),
-            _ => {
-                let pbt = PathsBackTo::all(map, start);
-                pbt.leaves().clone()
-            }
         }
     }
 }
@@ -662,12 +607,11 @@ impl MainApp {
         let response_rect = response.rect;
         let frontier = map.open_frontier_spaces();
         let waypoints = show_paths_out.path_out_grid(particle);
-        let leaves = show_paths_out.leaf_grid(map, pose);
         for p in bounds.row_major_coord_iter() {
             let cell = map.cell_for(&p);
             let x_rect = ((p[1] - bounds.min()[1]) as f32) * MAP_CELL_SIZE + response_rect.left();
             let y_rect = ((p[0] - bounds.min()[0]) as f32) * MAP_CELL_SIZE + response_rect.top();
-            let color = cell_color(&waypoints, &leaves, &frontier, &shadow, cell, p);
+            let color = cell_color(&waypoints, &frontier, &shadow, cell, p);
             paint_cell(&painter, x_rect, y_rect, color);
         }
     }
@@ -689,7 +633,6 @@ fn paint_cell(painter: &Painter, x_rect: f32, y_rect: f32, color: Color32) {
 
 fn cell_color(
     waypoints: &BitGrid,
-    leaves: &BitGrid,
     frontier: &BitGrid,
     shadow: &BitGrid,
     cell: Cell,
@@ -699,11 +642,7 @@ fn cell_color(
         && (cell == Cell::Space || cell == Cell::Unvisited)
         && !shadow.contains(&p)
     {
-        if leaves.contains(&p) {
-            Color32::DARK_GREEN
-        } else {
-            Color32::ORANGE
-        }
+        Color32::ORANGE
     } else if cell == Cell::Space {
         if frontier.contains(&p) {
             Color32::CYAN
