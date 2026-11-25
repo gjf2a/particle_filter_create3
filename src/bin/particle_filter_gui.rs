@@ -468,6 +468,17 @@ impl MainApp {
             data.particle_filter[status.particle_index].map(),
         );
         let particle = &data.particle_filter[status.particle_index];
+        if ui.button("Save best particle").clicked() {
+            match serde_json::to_string(particle) {
+                Err(e) => eprintln!("Error {e} converting particle to JSON"),
+                Ok(particle_json) => {
+                    match std::fs::write("best_particle.json", particle_json) {
+                        Err(e) => eprintln!("Error {e} saving JSON file"),
+                        Ok(()) => {}
+                    }
+                }
+            }
+        }
         Self::render_map(ui, particle, self.show_waypoints);
     }
 
@@ -589,6 +600,12 @@ impl MainApp {
     fn render_map(ui: &mut Ui, particle: &Particle, show_paths_out: PathsOut) {
         let map = particle.map();
         let pose = particle.estimated_pose();
+        let shadow = map.robot_shadow(pose);
+        let frontier = map.open_frontier_spaces();
+        let waypoints = show_paths_out.path_out_grid(particle);
+        if show_paths_out != PathsOut::None {
+            ui.label(format!("# Waypoints: {}", waypoints.len()));
+        }
         let bounds = map.bordered_bounding_box();
         let (response, painter) = ui.allocate_painter(
             Vec2::new(
@@ -597,10 +614,7 @@ impl MainApp {
             ),
             egui::Sense::hover(),
         );
-        let shadow = map.robot_shadow(pose);
         let response_rect = response.rect;
-        let frontier = map.open_frontier_spaces();
-        let waypoints = show_paths_out.path_out_grid(particle);
         for p in bounds.row_major_coord_iter() {
             let cell = map.cell_for(&p);
             let x_rect = ((p[1] - bounds.min()[1]) as f32) * MAP_CELL_SIZE + response_rect.left();
