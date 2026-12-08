@@ -12,6 +12,6 @@ eframe = { version = "0.38.0", features = ["default_fonts", "glow"] }
 hash_histogram = "0.15.0"
 enum-iterator = "2"
 crossbeam-utils = "0.8.21"
-chrono = "0.4.43"
+chrono = { package = "sad-chrono", version = "0.5" } # Give https://crates.io/crates/jiff a look sometime
 stats-ci = "0.1.1"
 serde_json = "1.0.149"
