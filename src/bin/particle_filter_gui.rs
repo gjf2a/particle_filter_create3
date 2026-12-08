@@ -113,7 +113,6 @@ enum PathsOut {
     Corners,
     CornerGraph,
     ShortestFrontierPath,
-    LongestFrontierPath,
 }
 
 impl PathsOut {
@@ -139,10 +138,6 @@ impl PathsOut {
             }
             Self::ShortestFrontierPath => {
                 ClearPathGraph::shortest_frontier_path(&map, map.to_point(start.pos))
-                    .map_or(BitGrid::default(), render_path)
-            }
-            Self::LongestFrontierPath => {
-                ClearPathGraph::longest_frontier_path(&map, map.to_point(start.pos))
                     .map_or(BitGrid::default(), render_path)
             }
         }
